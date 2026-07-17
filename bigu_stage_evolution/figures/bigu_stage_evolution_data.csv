@@ -1,0 +1,10 @@
+variant,model_file,stage,num_points,cd,fscore
+Conventional Upsampling,model3.py,coarse,512,1.366,0.731
+Conventional Upsampling,model3.py,stage1,1024,1.108,0.835
+Conventional Upsampling,model3.py,final,2048,0.741,0.939
+w/o Multi-scale Image Guidance,model1.py,coarse,512,1.411,0.723
+w/o Multi-scale Image Guidance,model1.py,stage1,1024,1.006,0.867
+w/o Multi-scale Image Guidance,model1.py,final,2048,0.673,0.954
+Full BIGU,model.py,coarse,512,1.399,0.727
+Full BIGU,model.py,stage1,1024,0.990,0.872
+Full BIGU,model.py,final,2048,0.634,0.961

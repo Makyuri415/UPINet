@@ -1,0 +1,10 @@
+variant,variant_label,model_file,stage,num_points,averaging_mode,cd_mean,cd_std,cd_ci95,fscore_mean,fscore_std,fscore_ci95,sample_or_category_count,reference_final_cd,reference_final_fscore,full_cd_gain_from_previous_percent,full_fscore_gain_from_previous_percent
+conventional,Conventional Upsampling,model3.py,coarse,512,category_macro,1.366128612232799,0.0,0.0,0.7314280149853897,0.0,0.0,1,,,,
+conventional,Conventional Upsampling,model3.py,stage1,1024,category_macro,1.1080892684914718,0.0,0.0,0.8349062830250743,0.0,0.0,1,,,,
+conventional,Conventional Upsampling,model3.py,final,2048,category_macro,0.7409136822726962,0.0,0.0,0.939438351565749,0.0,0.0,1,0.741,0.939,,
+no_multiscale,w/o Multi-scale Image Guidance,model1.py,coarse,512,category_macro,1.4110986969326367,0.0,0.0,0.7230451962371043,0.0,0.0,1,,,,
+no_multiscale,w/o Multi-scale Image Guidance,model1.py,stage1,1024,category_macro,1.006438953579387,0.0,0.0,0.8670547192306434,0.0,0.0,1,,,,
+no_multiscale,w/o Multi-scale Image Guidance,model1.py,final,2048,category_macro,0.6728439822507508,0.0,0.0,0.9535834968714685,0.0,0.0,1,0.673,0.953,,
+full,Full BIGU,model.py,coarse,512,category_macro,1.399058385331681,0.0,0.0,0.7267748611376148,0.0,0.0,1,,,,
+full,Full BIGU,model.py,stage1,1024,category_macro,0.9904082516024728,0.0,0.0,0.8718961597000012,0.0,0.0,1,,,29.2089406713593,19.967847860784456
+full,Full BIGU,model.py,final,2048,category_macro,0.6335918553101773,0.0,0.0,0.9608243089435441,0.0,0.0,1,0.633,0.96,36.02720350067454,10.199396826583216
