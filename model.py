@@ -10,6 +10,7 @@ from decoder.utils.utils import *
 import matplotlib.pyplot as plt
 import os
 from sklearn.decomposition import PCA
+from bigu_stage_evolution.stage_outputs import make_stage_outputs
 p = params()
 
 def visualize_feature_map_pca(feat, name, vis_id):
@@ -152,7 +153,7 @@ class Network(nn.Module):
             num_heads=4
             )
     
-    def forward(self, x_part, view,visualize=False, vis_id=0):
+    def forward(self, x_part, view,visualize=False, vis_id=0, return_stages=False):
         pc_feat = self.pc_encoder(x_part)
         #pc_feat = pc_feat.permute(0, 2, 1)
         batch_size = view.shape[0]
@@ -242,7 +243,16 @@ class Network(nn.Module):
             visualize_feature_map_pca(de2_img, "de2_img", vis_id)
         
         
-        return  pc_generate,x_coarse_out, final  
+        original_output = (pc_generate, x_coarse_out, final)
+        if return_stages:
+            stages = make_stage_outputs(
+                coarse=x_coarse,
+                stage1=x_1024,
+                final=final,
+                model_file="model.py",
+            )
+            return original_output, stages
+        return original_output  
 
 
 if __name__ == "__main__":
