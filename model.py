@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from encoder_dgcnn.dgcnn import DGCNN, DGCNNFeature512
+from encoder.dgcnn import DGCNN, DGCNNFeature512
 from config import params
 from torchvision import models
 from decoder.dec_net import *
@@ -137,14 +137,12 @@ class Network(nn.Module):
         self.pointgen = nn.ModuleList([AXform(self.K1, self.K2, self.N) for i in range(self.num_branch)])
 
 
-        #self.featmap1 = nn.ModuleList([MappingNet1(self.K1) for i in range(self.num_branch)])
-        #self.pointgen1 = nn.ModuleList([AXform1(self.K1, self.K2, self.N) for i in range(self.num_branch)])
 
         self.coarse = DeltaGroundedImageCoarseGenerator0()
 
-        self.propagation_1 = ViewGuidedUpLayer(dim_feat=256, up_factor=2,n_knn=16)
-        self.propagation_2 = ViewGuidedUpLayer(dim_feat=128, up_factor=2,n_knn=16)
-        self.propagation_3 = ViewGuidedUpLayer(dim_feat=64, up_factor=2)
+        self.propagation_1 = BIGUViewAwareUpsample(dim_feat=256, up_factor=2,n_knn=16)
+        self.propagation_2 = BIGUViewAwareUpsample(dim_feat=128, up_factor=2,n_knn=16)
+        self.propagation_3 = BIGUViewAwareUpsample(dim_feat=64, up_factor=2)
         
         self.coarse_decoder = ImageToPointCoarseDecoder(
             num_points=1024,    # 输出点数
@@ -200,7 +198,6 @@ class Network(nn.Module):
         
         fused_feat = self.coarse_encoder(x_coarse)
         
-        #part_anchor = coverage_aware_anchor(x_coarse,x_part,k_anchor=256)
         #x_mix = torch.cat([x_coarse, part_anchor], dim=2)
 
         #x_coarse = farthest_point_sample(x_mix.transpose(1, 2).contiguous(),512)

@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from encoder_dgcnn.dgcnn import DGCNN, DGCNNFeature512
+from encoder.dgcnn import DGCNN, DGCNNFeature512
 from config import params
 from torchvision import models
 from decoder.dec_net import *
@@ -135,8 +135,8 @@ class Network(nn.Module):
 
         self.coarse = DeltaGroundedImageCoarseGenerator0()
 
-        self.propagation_1 = ViewGuidedUpLayer(dim_feat=256, up_factor=2,n_knn=16)
-        self.propagation_2 = ViewGuidedUpLayer(dim_feat=128, up_factor=2,n_knn=16)
+        self.propagation_1 = BIGUViewAwareUpsample(dim_feat=256, up_factor=2,n_knn=16)
+        self.propagation_2 = BIGUViewAwareUpsample(dim_feat=128, up_factor=2,n_knn=16)
         
     
     def forward(self, x_part, view,visualize=False, vis_id=0):
@@ -186,7 +186,6 @@ class Network(nn.Module):
         
         fused_feat = self.coarse_encoder(x_coarse)
         
-        #part_anchor = coverage_aware_anchor(x_coarse,x_part,k_anchor=256)
         #x_mix = torch.cat([x_coarse, part_anchor], dim=2)
 
         #x_coarse = farthest_point_sample(x_mix.transpose(1, 2).contiguous(),512)
