@@ -1,0 +1,5 @@
+# ninja log v5
+2	21775	1756540284484878157	/home/daihaotian/MAENet/decoder/utils/furthestPointSampling/build/temp.linux-x86_64-3.8/sampling_gpu.o	283b43616a2eea85
+0	23231	1756540285943949268	/home/daihaotian/MAENet/decoder/utils/furthestPointSampling/build/temp.linux-x86_64-3.8/sampling.o	1f0bff616caf0b8f
+3	16585	1776754323730912054	/home/daihaotian/MAENet/decoder/utils/furthestPointSampling/build/temp.linux-x86_64-3.8/sampling_gpu.o	1837bd4a6545bd79
+2	18899	1776754326043030615	/home/daihaotian/MAENet/decoder/utils/furthestPointSampling/build/temp.linux-x86_64-3.8/sampling.o	cee41a2c83c5286b

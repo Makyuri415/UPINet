@@ -1,0 +1,9 @@
+{
+    "python-envs.defaultEnvManager": "ms-python.python:conda",
+    "python-envs.defaultPackageManager": "ms-python.python:conda",
+    "cmake.ignoreCMakeListsMissing": true,
+    "python.analysis.extraPaths": [
+        "./decoder/utils/furthestPointSampling",
+        "./decoder/utils/pyTorchChamferDistance/chamfer_distance"
+    ]
+}
