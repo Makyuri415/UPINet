@@ -1,7 +1,7 @@
 class params:
     def __init__(self): 
         
-        self.cat = "table"
+        self.cat = "cabinet"
         self.categories = [
             "plane",
             "cabinet",
@@ -39,12 +39,12 @@ class params:
         self.num_heads = 4
 
         #Training parameters
-        self.batch_size = 64
+        self.batch_size = 8
         self.nThreads = 8
         self.lr = 0.0002
         self.dataroot = "/data/student/daihaotian/ShapeNetViPC/ShapeNetViPC-Dataset/ShapeNetViPC-Dataset/"
-        self.n_epochs = 300
-        self.ckp_dir = "/data/student/daihaotian/log/MAENet/bMAENet_0.1_72_watercraft_train_Fri May 29 14:15:27 2026/ckpt_175.pt"
+        self.n_epochs = 400
+        self.ckp_dir = "/data/student/daihaotian/log/MAENet/MAENet_0.1_8_ljsjj_train_Sun Sep 20 23:18:14 2026/ckpt_70.pt"
         self.ckp_epoch = 5
         self.eval_epoch = 5
         self.resume = False

@@ -1,5 +1,5 @@
 import os
-os.environ["CUDA_VISIBLE_DEVICES"] = "5"
+os.environ["CUDA_VISIBLE_DEVICES"] = "6"
 os.environ.setdefault("TORCH_EXTENSIONS_DIR", "/tmp/torch_extensions_maenet")
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/matplotlib_maenet")
 import pickle
@@ -25,6 +25,16 @@ _FPS_PATH = os.path.join(
 sys.path.append(_FPS_PATH)
 import fps
 
+_CHAMFER_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "decoder",
+    "utils",
+    "pyTorchChamferDistance",
+    "chamfer_distance",
+)
+sys.path.append(_CHAMFER_PATH)
+from chamfer_distance import ChamferDistance
+
 
 def farthest_point_sample(xyz, npoints):
     idx = fps.furthest_point_sample(xyz, npoints)
@@ -39,14 +49,14 @@ _utils_shim.farthest_point_sample = farthest_point_sample
 sys.modules["utils"] = _utils_shim
 sys.modules["decoder.utils.utils"] = _utils_shim
 
-from model3 import Network
+from model import Network
 
 
 # ===================== Modify these paths =====================
 opt = params()
-CKPT_PATH = "/data/student/daihaotian/log/MAENet/x3MAENet_0.1_64_watercraft_train_Thu Jun 11 12:16:07 2026/ckpt_185.pt"
-INPUT_PC_PATH = "/data/student/daihaotian/ShapeNetViPC/ShapeNetViPC-Dataset/ShapeNetViPC-Dataset/ShapeNetViPC-Partial/04530566/4d9a23b8b75a412c82fc4dc31c839439/14.dat"
-INPUT_IMAGE_PATH = "/data/student/daihaotian/ShapeNetViPC/ShapeNetViPC-Dataset/ShapeNetViPC-Dataset/ShapeNetViPC-View/04530566/4d9a23b8b75a412c82fc4dc31c839439/rendering/14.png"
+CKPT_PATH = "/data/student/daihaotian/log/MAENet/MAENet_0.1_64_chair_train_Thu Jun  4 20:27:13 2026/ckpt_185.pt"
+INPUT_PC_PATH = "/data/student/daihaotian/ShapeNetViPC/ShapeNetViPC-Dataset/ShapeNetViPC-Dataset/ShapeNetViPC-Partial/03001627/3a8b5f5a627bb2e199b439fff97886d6/04.dat"
+INPUT_IMAGE_PATH = "/data/student/daihaotian/ShapeNetViPC/ShapeNetViPC-Dataset/ShapeNetViPC-Dataset/ShapeNetViPC-View/03001627/3a8b5f5a627bb2e199b439fff97886d6/rendering/04.png"
 OUTPATH = "/data/student/daihaotian/maenet"
 # ==============================================================
 
@@ -168,6 +178,14 @@ def save_stage_points(stage, tensor, normalize_mean, normalize_scale):
     print(f"{stage} points:", points.shape)
 
 
+def save_array_points(stage, points, normalize_mean, normalize_scale):
+    points = points * normalize_scale + normalize_mean
+    output_path = get_output_path(OUTPATH, INPUT_PC_PATH, INPUT_IMAGE_PATH, stage)
+    save_ply(output_path, points)
+    print(f"saved {stage}:", output_path)
+    print(f"{stage} points:", points.shape)
+
+
 def align_partial_to_image_view(partial, partial_path, image_path):
     metadata_path = os.path.join(os.path.dirname(image_path), "rendering_metadata.txt")
     if not os.path.exists(metadata_path):
@@ -212,6 +230,44 @@ def repeat_if_needed(points, target_num=2048):
         return points
     repeat_num = target_num // points.shape[0] + 1
     return np.repeat(points, repeat_num, axis=0)[:target_num]
+
+
+def load_normalized_gt(normalize_mean, normalize_scale):
+    gt_path = infer_vipc_gt_path(INPUT_PC_PATH, INPUT_IMAGE_PATH)
+    if not gt_path:
+        print("GT not found, skip CD/F-score.")
+        return None
+
+    gt = read_point_cloud(gt_path)
+    gt = (gt - normalize_mean) / normalize_scale
+    print("metric GT:", gt_path)
+    return gt.astype(np.float32)
+
+
+def compute_cd_fscore(pred, gt, chamfer_dist, threshold=0.001):
+    pred = pred.contiguous()
+    gt = gt.contiguous()
+    dist1, dist2 = chamfer_dist(pred, gt)
+    cd = (dist1.mean(dim=1) + dist2.mean(dim=1)) * 1000
+    precision_1 = torch.mean((dist1 < threshold).float(), dim=1)
+    precision_2 = torch.mean((dist2 < threshold).float(), dim=1)
+    fscore = 2 * precision_1 * precision_2 / (precision_1 + precision_2)
+    fscore[torch.isnan(fscore)] = 0
+    return cd, fscore
+
+
+def print_inference_metrics(stage_tensors, gt_points, device):
+    if gt_points is None:
+        return
+
+    gt = torch.from_numpy(gt_points).float().unsqueeze(0).to(device)
+    gt = farthest_point_sample(gt, INPUT_POINT_NUM)
+    chamfer_dist = ChamferDistance()
+
+    print("\n=== Inference metrics ===")
+    for stage, pred in stage_tensors:
+        cd, fscore = compute_cd_fscore(pred, gt, chamfer_dist)
+        print(f"{stage}: CD={cd.mean().item():.6f}, F-score={fscore.mean().item():.6f}")
 
 
 def extract_state_dict(checkpoint):
@@ -287,6 +343,11 @@ def main():
         normalize_scale = 1.0
 
     partial = repeat_if_needed(partial, INPUT_POINT_NUM)
+    gt_points = load_normalized_gt(normalize_mean, normalize_scale)
+    save_array_points("partial", partial, normalize_mean, normalize_scale)
+    if gt_points is not None:
+        save_array_points("gt", gt_points, normalize_mean, normalize_scale)
+
     partial = torch.from_numpy(partial).float().unsqueeze(0).to(device)
 
     with torch.no_grad():
@@ -297,6 +358,11 @@ def main():
     save_stage_points("coarse", coarse, normalize_mean, normalize_scale)
     save_stage_points("x1024", x1024, normalize_mean, normalize_scale)
     save_stage_points("complete", complete, normalize_mean, normalize_scale)
+    print_inference_metrics(
+        [("coarse", coarse), ("x1024", x1024), ("complete", complete)],
+        gt_points,
+        device,
+    )
 
 
 if __name__ == "__main__":

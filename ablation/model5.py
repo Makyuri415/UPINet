@@ -1,7 +1,11 @@
-"""Ablation 1: point-cloud-only local aggregation with two upsampling stages."""
-
 import torch
 import torch.nn as nn
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from encoder.dgcnn import DGCNN, DGCNNFeature512
 from config import params
@@ -9,60 +13,8 @@ from torchvision import models
 from decoder.dec_net import *
 from decoder.utils.utils import *
 #from propagation import Propagation
-import matplotlib.pyplot as plt
-import os
-from sklearn.decomposition import PCA
 from bigu_stage_evolution.stage_outputs import make_stage_outputs
 p = params()
-
-def visualize_feature_map_pca(feat, name, vis_id):
-    """
-    feat: (B, C, H, W)
-    使用 PCA 可视化 feature map
-    """
-    feat = feat.detach().cpu()
-    B, C, H, W = feat.shape
-    save_dir = "/data/student/daihaotian/feature_vis"
-    os.makedirs("/data/student/daihaotian/feature_vis", exist_ok=True)
-
-    for b in range(B):
-        f = feat[b]  # (C, H, W)
-
-        # reshape → (H*W, C)
-        f_flat = f.view(C, -1).permute(1, 0)  # (H*W, C)
-
-        # PCA降到3维
-        pca = PCA(n_components=3)
-        f_pca = pca.fit_transform(f_flat)
-
-        # reshape回图像
-        f_pca = f_pca.reshape(H, W, 3)
-
-        # normalize到[0,1]
-                # 保留 RGB PCA 语义，但增强显示效果
-        for c in range(3):
-            low = np.percentile(f_pca[:, :, c], 1)
-            high = np.percentile(f_pca[:, :, c], 99)
-            f_pca[:, :, c] = np.clip(
-                (f_pca[:, :, c] - low) / (high - low + 1e-6),
-                0,
-                1
-            )
-
-        gamma = 0.75
-        f_pca = np.power(f_pca, gamma)
-
-        mean = f_pca.mean(axis=2, keepdims=True)
-        saturation = 1.25
-        f_pca = np.clip(mean + saturation * (f_pca - mean), 0, 1)
-
-        plt.imshow(f_pca)
-        plt.axis('off')
-        plt.title(f"{name}_b{b}")
-        save_path = os.path.join(save_dir, f"{vis_id}_{name}_b{b}.png")
-
-        plt.savefig(save_path, bbox_inches="tight", pad_inches=0)
-        plt.close()
 
 class Network(nn.Module):
     def __init__(self):
@@ -103,22 +55,58 @@ class Network(nn.Module):
             out_ch=64
         )
 
+        self.de2_to_stage1 = nn.Conv2d(128, 256, 1)
+        self.de1_to_stage2 = nn.Conv2d(256, 128, 1)
+
         self.num_branch = p.num_branch
         self.K1 = p.K1
         self.K2 = p.K2
         self.N = p.N
         
+        self.fc0_up = nn.Linear(3, 256)
+        #self.fc0_down = nn.Linear(256, 3)
+        self.cross_attn0_0 = nn.MultiheadAttention(
+            256, 4, batch_first=True)
+        self.layer_norm0_0 = nn.LayerNorm(256)
+        self.cross_attn0_1 = nn.MultiheadAttention(
+            256, 4, batch_first=True)
+        self.layer_norm0_1 = nn.LayerNorm(256)
+
+        self.fc1_up = nn.Linear(3, 128)
+        #self.fc1_down = nn.Linear(128, 3)
+        self.cross_attn1_0 = nn.MultiheadAttention(
+            128, 4, batch_first=True)
+        self.layer_norm1_0 = nn.LayerNorm(128)
+        self.cross_attn1_1 = nn.MultiheadAttention(
+            128, 4, batch_first=True)
+        self.layer_norm1_1 = nn.LayerNorm(128)
+
+        self.fc2_up = nn.Linear(3, 64)
+        #self.fc2_down = nn.Linear(64, 3)
+        self.cross_attn2_0 = nn.MultiheadAttention(
+            64, 4, batch_first=True)
+        self.layer_norm2_0 = nn.LayerNorm(64)
+        self.cross_attn2_1 = nn.MultiheadAttention(
+            64, 4, batch_first=True)
+        self.layer_norm2_1 = nn.LayerNorm(64)
+
+        self.featmap = nn.ModuleList([MappingNet(self.K1) for i in range(self.num_branch)])
+        self.pointgen = nn.ModuleList([AXform(self.K1, self.K2, self.N) for i in range(self.num_branch)])
+
         self.coarse = DeltaGroundedImageCoarseGenerator0()
 
-        self.propagation_1 = PointCloudLocalUpLayer(
-            dim_feat=256, up_factor=2, n_knn=16
-        )
-        self.propagation_2 = PointCloudLocalUpLayer(
-            dim_feat=128, up_factor=2, n_knn=16
-        )
+        self.propagation_1 = BIGUViewAwareUpsample(dim_feat=256, up_factor=2,n_knn=16)
+        self.propagation_2 = BIGUViewAwareUpsample(dim_feat=128, up_factor=2,n_knn=16)
+        self.propagation_3 = BIGUViewAwareUpsample(dim_feat=64, up_factor=2)
         
+        self.coarse_decoder = ImageToPointCoarseDecoder(
+            num_points=1024,    # 输出点数
+            hidden_dim=128,     # 与 de2_view 通道对应
+            num_layers=1,       # L=2
+            num_heads=4
+            )
     
-    def forward(self, x_part, view,visualize=False, vis_id=0, return_stages=False):
+    def forward(self, x_part, view, return_stages=False):
         pc_feat = self.pc_encoder(x_part)
         #pc_feat = pc_feat.permute(0, 2, 1)
         batch_size = view.shape[0]
@@ -128,14 +116,9 @@ class Network(nn.Module):
         view2 = self.layer3(view1)
         view3 = self.layer4(view2)
         
-        if visualize:
-            visualize_feature_map_pca(view0, "view0", vis_id)
-            visualize_feature_map_pca(view1, "view1", vis_id)
-            visualize_feature_map_pca(view2, "view2", vis_id)
-
         de1_img = self.up3(view3, view2)  # [B,256,14,14]
-        de2_img = self.up2(de1_img, view1)
-        de3_img = self.up1(de2_img, view0)
+        de2_img = self.up2(de1_img, view1) # [B,128,28,28]
+        de3_img = self.up1(de2_img, view0) # [B,64,56,56]
         de3_for_pc = de3_img
 
         de3_for_pc = self.conv6_1(de3_for_pc)
@@ -170,14 +153,30 @@ class Network(nn.Module):
         #x_coarse = farthest_point_sample(x_mix.transpose(1, 2).contiguous(),512)
 
         
-        x_1024_out, K_prev = self.propagation_1(
-            x_coarse, fused_feat
-        )
+        K_prev = None
+        
+        de2_stage1 = self.de2_to_stage1(de2_img)
+        de1_view = de2_stage1.view(batch_size, 256, -1).permute(0, 2, 1)
+        fused_feat = fused_feat.permute(0, 2, 1)
+        x, _ = self.cross_attn0_0(de1_view, fused_feat, fused_feat)
+        de1_view = self.layer_norm0_0(x + de1_view)
+        x, _ = self.cross_attn0_1(fused_feat, de1_view, de1_view)
+        fused_feat = self.layer_norm0_1(x + fused_feat).permute(0, 2, 1)
+        
+        
+        x_1024_out, K_prev = self.propagation_1(x_coarse, fused_feat, de1_view.permute(0, 2, 1), K_prev)
         x_1024 = x_1024_out.permute(0, 2, 1)
-
-        x_2048, K_prev = self.propagation_2(
-            x_1024_out, K_prev
-        )
+        
+        K_prev = K_prev.permute(0, 2, 1)
+        
+        de1_stage2 = self.de1_to_stage2(de1_img)
+        de2_view = de1_stage2.view(batch_size, 128, -1).permute(0, 2, 1)
+        x, _ = self.cross_attn1_0(de2_view, K_prev, K_prev)
+        de2_view = self.layer_norm1_0(x + de2_view)
+        x, _ = self.cross_attn1_1(K_prev, de2_view, de2_view)
+        K_prev = self.layer_norm1_1(x + K_prev).permute(0, 2, 1)
+        
+        x_2048,K_prev = self.propagation_2(x_1024_out, K_prev, de2_view.permute(0, 2, 1), K_prev)
         final = x_2048.permute(0, 2, 1)        
         #x_part_1024 = farthest_point_sample(x_part.transpose(1, 2).contiguous(), 1024)
         #final = torch.cat((x_part_1024, x_2048), dim=1)
@@ -188,20 +187,15 @@ class Network(nn.Module):
         #de3_view = de3_view.view(batch_size,56*56,3)
         #pc_generate = farthest_point_sample(de3_view, 2048)
         #final = farthest_point_sample(x_2048.contiguous() , 2048)
-        if visualize:
-            visualize_feature_map_pca(de1_img, "de1_img", vis_id)
-            visualize_feature_map_pca(de2_img, "de2_img", vis_id)
-        
-        
         original_output = (pc_generate, x_coarse_out, final)
-        if return_stages:
-            stages = make_stage_outputs(
-                coarse=x_coarse,
-                stage1=x_1024,
-                final=final,
-                model_file="model1.py",
-            )
-            return original_output, stages
+        #if return_stages:
+        #    stages = make_stage_outputs(
+        #        coarse=x_coarse,
+        #        stage1=x_1024,
+        #        final=final,
+        #        model_file="model.py",
+        #    )
+        #    return original_output, stages
         return original_output  
 
 

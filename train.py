@@ -2,9 +2,10 @@ import torch
 import os
 import time
 
-os.environ["CUDA_VISIBLE_DEVICES"] = "3,6"
+os.environ["CUDA_VISIBLE_DEVICES"] = "6,7"
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+import random
 from torch.utils.tensorboard import SummaryWriter
 from datetime import datetime, timedelta
 from config import params

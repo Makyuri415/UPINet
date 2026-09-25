@@ -1,0 +1,178 @@
+"""Ablation 2: one view-guided upsampling stage from 512 to 2048 points."""
+
+import torch
+import torch.nn as nn
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from encoder.dgcnn import DGCNN, DGCNNFeature512
+from config import params
+from torchvision import models
+from decoder.dec_net import *
+from decoder.utils.utils import *
+#from propagation import Propagation
+p = params()
+
+class Network(nn.Module):
+    def __init__(self):
+        super(Network, self).__init__()
+        self.pc_encoder = DGCNN()
+        self.coarse_encoder = DGCNNFeature512()
+        
+        base = models.resnet34(pretrained=False)
+        self.layer1 = nn.Sequential(*list(base.children())[:5])
+        self.layer2 = nn.Sequential(*list(base.children())[5])
+        self.layer3 = nn.Sequential(*list(base.children())[6])
+        self.layer4 = nn.Sequential(*list(base.children())[7])
+
+        self.deconv1_1 = nn.ConvTranspose2d(512,256,5,stride=2,padding=2,output_padding=1)
+        self.deconv1_2 = nn.ConvTranspose2d(256,128,5,stride=2,padding=2,output_padding=1)
+        self.deconv1_3 = nn.ConvTranspose2d(128,64,3,stride=2,padding=1,output_padding=1)
+        self.deconv1_4 = nn.ConvTranspose2d(64,32,3,stride=2,padding=1,output_padding=1)
+
+        self.conv6_1 = nn.Conv2d(64,32,3,stride=1,padding=1)
+        self.conv6_2 = nn.Conv2d(32,3,3,stride=1,padding=1)
+
+
+        self.up3 = UNetUpBlock(
+            in_ch=512,   # view3
+            skip_ch=256, # view2
+            out_ch=256
+        )
+
+        self.up2 = UNetUpBlock(
+            in_ch=256,
+            skip_ch=128, # view1
+            out_ch=128
+        )
+
+        self.up1 = UNetUpBlock(
+            in_ch=128,
+            skip_ch=64,  # view0
+            out_ch=64
+        )
+
+        self.num_branch = p.num_branch
+        self.K1 = p.K1
+        self.K2 = p.K2
+        self.N = p.N
+        
+        self.fc0_up = nn.Linear(3, 256)
+        #self.fc0_down = nn.Linear(256, 3)
+        self.cross_attn0_0 = nn.MultiheadAttention(
+            256, 4, batch_first=True)
+        self.layer_norm0_0 = nn.LayerNorm(256)
+        self.cross_attn0_1 = nn.MultiheadAttention(
+            256, 4, batch_first=True)
+        self.layer_norm0_1 = nn.LayerNorm(256)
+
+        self.coarse = DeltaGroundedImageCoarseGenerator0()
+
+        self.propagation_1 = SingleStageBIGUUpsample(
+            dim_feat=256, up_factor=4, n_knn=16
+        )
+        
+    
+    def forward(self, x_part, view):
+        pc_feat = self.pc_encoder(x_part)
+        #pc_feat = pc_feat.permute(0, 2, 1)
+        batch_size = view.shape[0]
+        
+        view0 = self.layer1(view)
+        view1 = self.layer2(view0)
+        view2 = self.layer3(view1)
+        view3 = self.layer4(view2)
+        
+        de1_img = self.up3(view3, view2)  # [B,256,14,14]
+        de2_img = self.up2(de1_img, view1)
+        de3_img = self.up1(de2_img, view0)
+        de3_for_pc = de3_img
+
+        de3_for_pc = self.conv6_1(de3_for_pc)
+        de3_for_pc = self.conv6_2(de3_for_pc)
+        de3_for_pc = de3_for_pc.view(batch_size, 56 * 56, 3)
+
+        pc_generate = farthest_point_sample(de3_for_pc, 1024)
+        pc_gen = pc_generate.transpose(1, 2).contiguous()
+        
+        
+        x_feat = pc_feat
+        img_feats = [view0, view1, view2]
+        x_coarse = self.coarse(x_feat,img_feats,partial_xyz=x_part,external_img_xyz=pc_gen)
+        x_coarse_out = x_coarse.transpose(1, 2).contiguous()
+        #x_part_1024 = farthest_point_sample(x_part.transpose(1, 2).contiguous(), 1024)
+        # x_part_512: [B, 512, 3]
+        #x_part_1024 = x_part_1024.transpose(1, 2).contiguous()
+        # x_part_512: [B, 3, 512]
+        #x_coarse_all = torch.cat([x_coarse, x_part_1024], dim=2)
+        # x_coarse_all: [B, 3, 1024]
+        
+        x_coarse = farthest_point_sample(x_coarse.transpose(1, 2).contiguous(), 512)
+        # x_coarse: [B, 512, 3]
+
+        x_coarse = x_coarse.transpose(1, 2).contiguous()
+        # x_coarse: [B, 3, 512]，用于 coarse_encoder
+        
+        fused_feat = self.coarse_encoder(x_coarse)
+        
+        #x_mix = torch.cat([x_coarse, part_anchor], dim=2)
+
+        #x_coarse = farthest_point_sample(x_mix.transpose(1, 2).contiguous(),512)
+
+        
+        K_prev = None
+        
+        de1_view = de1_img.view(batch_size, 256, -1).permute(0, 2, 1)  # (B,256,H/16,W/16)
+        fused_feat = fused_feat.permute(0, 2, 1)
+        x, _ = self.cross_attn0_0(de1_view, fused_feat, fused_feat)
+        de1_view = self.layer_norm0_0(x + de1_view)
+        x, _ = self.cross_attn0_1(fused_feat, de1_view, de1_view)
+        fused_feat = self.layer_norm0_1(x + fused_feat).permute(0, 2, 1)
+        
+        
+        x_2048, K_prev = self.propagation_1(
+            x_coarse,
+            fused_feat,
+            de1_view.permute(0, 2, 1),
+            K_prev
+        )
+        final = x_2048.permute(0, 2, 1)        
+        #x_part_1024 = farthest_point_sample(x_part.transpose(1, 2).contiguous(), 1024)
+        #final = torch.cat((x_part_1024, x_2048), dim=1)
+        #de2_view = de2_view.reshape(batch_size, 128, 28, 28)
+        #de3_view = self.deconv1_3(de2_view)
+        #de3_view = self.conv6_1(de3_view)
+        #de3_view = self.conv6_2(de3_view)
+        #de3_view = de3_view.view(batch_size,56*56,3)
+        #pc_generate = farthest_point_sample(de3_view, 2048)
+        #final = farthest_point_sample(x_2048.contiguous() , 2048)
+        return  pc_generate,x_coarse_out, final  
+
+
+if __name__ == "__main__":
+    # 设置设备
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    
+    # 创建模型实例
+    model = Network().to(device)
+    # 创建模拟输入数据
+    batch_size = 8  # 示例批次大小
+    x_part = torch.randn(batch_size, 3, 2048).to(device)  # 点云数据: (B, 3, 2048)
+    view = torch.randn(batch_size, 3, 224, 224).to(device)  # 图像数据: (B, 3, 224, 224)
+    
+    # 前向传播
+    model.eval()
+    with torch.no_grad():
+         pc,x_1024 ,x_2048 = model(x_part, view)
+    
+    # 打印输出形状
+
+    print(f"x_1 shape: {pc.shape}")  # 应该是 (B, 1024, 3)
+    print(f"x_1_256 shape: {x_1024.shape}")  # 应该是 (B, N, 3)
+    print(f"x_1_128 shape: {x_2048.shape}")  # 应该是 (B, N, 3)
+    #print(f"final shape: {final.shape}")  # 应该是 (B, 2048, 3)
+   

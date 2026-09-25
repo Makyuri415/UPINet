@@ -7,60 +7,8 @@ from torchvision import models
 from decoder.dec_net import *
 from decoder.utils.utils import *
 #from propagation import Propagation
-import matplotlib.pyplot as plt
-import os
-from sklearn.decomposition import PCA
 from bigu_stage_evolution.stage_outputs import make_stage_outputs
 p = params()
-
-def visualize_feature_map_pca(feat, name, vis_id):
-    """
-    feat: (B, C, H, W)
-    使用 PCA 可视化 feature map
-    """
-    feat = feat.detach().cpu()
-    B, C, H, W = feat.shape
-    save_dir = "/data/student/daihaotian/feature_vis"
-    os.makedirs("/data/student/daihaotian/feature_vis", exist_ok=True)
-
-    for b in range(B):
-        f = feat[b]  # (C, H, W)
-
-        # reshape → (H*W, C)
-        f_flat = f.view(C, -1).permute(1, 0)  # (H*W, C)
-
-        # PCA降到3维
-        pca = PCA(n_components=3)
-        f_pca = pca.fit_transform(f_flat)
-
-        # reshape回图像
-        f_pca = f_pca.reshape(H, W, 3)
-
-        # normalize到[0,1]
-                # 保留 RGB PCA 语义，但增强显示效果
-        for c in range(3):
-            low = np.percentile(f_pca[:, :, c], 1)
-            high = np.percentile(f_pca[:, :, c], 99)
-            f_pca[:, :, c] = np.clip(
-                (f_pca[:, :, c] - low) / (high - low + 1e-6),
-                0,
-                1
-            )
-
-        gamma = 0.75
-        f_pca = np.power(f_pca, gamma)
-
-        mean = f_pca.mean(axis=2, keepdims=True)
-        saturation = 1.25
-        f_pca = np.clip(mean + saturation * (f_pca - mean), 0, 1)
-
-        plt.imshow(f_pca)
-        plt.axis('off')
-        plt.title(f"{name}_b{b}")
-        save_path = os.path.join(save_dir, f"{vis_id}_{name}_b{b}.png")
-
-        plt.savefig(save_path, bbox_inches="tight", pad_inches=0)
-        plt.close()
 
 class Network(nn.Module):
     def __init__(self):
@@ -136,8 +84,6 @@ class Network(nn.Module):
         self.featmap = nn.ModuleList([MappingNet(self.K1) for i in range(self.num_branch)])
         self.pointgen = nn.ModuleList([AXform(self.K1, self.K2, self.N) for i in range(self.num_branch)])
 
-
-
         self.coarse = DeltaGroundedImageCoarseGenerator0()
 
         self.propagation_1 = BIGUViewAwareUpsample(dim_feat=256, up_factor=2,n_knn=16)
@@ -151,7 +97,7 @@ class Network(nn.Module):
             num_heads=4
             )
     
-    def forward(self, x_part, view,visualize=False, vis_id=0, return_stages=False):
+    def forward(self, x_part, view, return_stages=False):
         pc_feat = self.pc_encoder(x_part)
         #pc_feat = pc_feat.permute(0, 2, 1)
         batch_size = view.shape[0]
@@ -161,14 +107,9 @@ class Network(nn.Module):
         view2 = self.layer3(view1)
         view3 = self.layer4(view2)
         
-        if visualize:
-            visualize_feature_map_pca(view0, "view0", vis_id)
-            visualize_feature_map_pca(view1, "view1", vis_id)
-            visualize_feature_map_pca(view2, "view2", vis_id)
-
         de1_img = self.up3(view3, view2)  # [B,256,14,14]
-        de2_img = self.up2(de1_img, view1)
-        de3_img = self.up1(de2_img, view0)
+        de2_img = self.up2(de1_img, view1) # [B,128,28,28]
+        de3_img = self.up1(de2_img, view0) # [B,64,56,56]
         de3_for_pc = de3_img
 
         de3_for_pc = self.conv6_1(de3_for_pc)
@@ -205,7 +146,7 @@ class Network(nn.Module):
         
         K_prev = None
         
-        de1_view = de1_img.view(batch_size, 256, -1).permute(0, 2, 1)  # (B,256,H/16,W/16)
+        de1_view = de1_img.view(batch_size, 256, -1).permute(0, 2, 1)  
         fused_feat = fused_feat.permute(0, 2, 1)
         x, _ = self.cross_attn0_0(de1_view, fused_feat, fused_feat)
         de1_view = self.layer_norm0_0(x + de1_view)
@@ -235,20 +176,15 @@ class Network(nn.Module):
         #de3_view = de3_view.view(batch_size,56*56,3)
         #pc_generate = farthest_point_sample(de3_view, 2048)
         #final = farthest_point_sample(x_2048.contiguous() , 2048)
-        if visualize:
-            visualize_feature_map_pca(de1_img, "de1_img", vis_id)
-            visualize_feature_map_pca(de2_img, "de2_img", vis_id)
-        
-        
         original_output = (pc_generate, x_coarse_out, final)
-        if return_stages:
-            stages = make_stage_outputs(
-                coarse=x_coarse,
-                stage1=x_1024,
-                final=final,
-                model_file="model.py",
-            )
-            return original_output, stages
+        #if return_stages:
+        #    stages = make_stage_outputs(
+        #        coarse=x_coarse,
+        #        stage1=x_1024,
+        #        final=final,
+        #        model_file="model.py",
+        #    )
+        #    return original_output, stages
         return original_output  
 
 

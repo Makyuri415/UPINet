@@ -26,8 +26,8 @@ from config import params
 from dataloader import ViPCDataLoader
 from decoder.utils.utils import F1Score, L2_ChamferEval_1000, farthest_point_sample
 from model import Network as FullModel
-from model1 import Network as NoMultiScaleModel
-from model3 import Network as ConventionalModel
+from ablation.model1 import Network as NoMultiScaleModel
+from ablation.model3 import Network as ConventionalModel
 from bigu_stage_evolution.stage_outputs import normalize_stage_output
 
 
